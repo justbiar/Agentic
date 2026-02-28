@@ -1,22 +1,14 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/lib/providers";
 import { Navbar } from "./navbar";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+import { ChainTicker } from "@/components/chain-ticker";
+import { ToastContainer } from "@/components/toast";
 
 export const metadata: Metadata = {
-  title: "Agentic Protocol",
-  description: "Multi-Agent Voting Protocol on Monad",
+  title: "Agent Expertise — Monad Agent Quality Protocol",
+  description:
+    "Simulate agent quality evaluation on Monad. Fee pool, RANDAO jury selection, slashing, and rewards — all in the browser.",
 };
 
 export default function RootLayout({
@@ -26,12 +18,18 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased bg-gray-950 text-gray-50`}
-      >
+      <head>
+        <link
+          href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="font-sans antialiased bg-[#F5F0EB] text-[#1A1A1A]">
         <Providers>
           <Navbar />
-          <main>{children}</main>
+          <ChainTicker />
+          <main className="min-h-[calc(100vh-7rem)]">{children}</main>
+          <ToastContainer />
         </Providers>
       </body>
     </html>

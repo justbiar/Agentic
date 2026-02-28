@@ -1,295 +1,164 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
-import {
-  useReadContract,
-  useReadContracts,
-  useWriteContract,
-  useWaitForTransactionReceipt,
-  useAccount,
-} from "wagmi";
-import { ADDRESSES, roundManagerAbi } from "@/lib/contracts";
-import { parseEther, formatEther } from "viem";
+import { useStore } from "@/lib/store";
+import { useToast } from "@/components/toast";
+import { shortHash } from "@/lib/utils";
 
-function truncateAddress(addr: string) {
-  return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
-}
-
-const PHASE_META: Record<number, { label: string; classes: string }> = {
-  0: {
-    label: "SUBMISSION",
-    classes: "border-blue-500/20 bg-blue-500/10 text-blue-400",
-  },
-  1: {
-    label: "VOTER SELECT",
-    classes: "border-yellow-500/20 bg-yellow-500/10 text-yellow-400",
-  },
-  2: {
-    label: "COMMIT",
-    classes: "border-purple-500/20 bg-purple-500/10 text-purple-400",
-  },
-  3: {
-    label: "REVEAL",
-    classes: "border-orange-500/20 bg-orange-500/10 text-orange-400",
-  },
+const PHASE_BADGE: Record<string, string> = {
+  SUBMISSION: "border-blue-500 text-blue-600 bg-blue-50",
+  VOTING: "border-amber-500 text-amber-600 bg-amber-50",
+  FINALIZED: "border-green-600 text-green-700 bg-green-50",
 };
 
-function PhaseBadge({ phase, finalized }: { phase: number; finalized: boolean }) {
-  if (finalized) {
-    return (
-      <span className="rounded-full border border-green-500/20 bg-green-500/10 px-2.5 py-0.5 text-xs font-medium text-green-400">
-        FINALIZED
-      </span>
-    );
-  }
-  const meta = PHASE_META[phase];
-  if (!meta) {
-    return (
-      <span className="rounded-full border border-red-500/20 bg-red-500/10 px-2.5 py-0.5 text-xs font-medium text-red-400">
-        CANCELLED
-      </span>
-    );
-  }
-  return (
-    <span
-      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${meta.classes}`}
-    >
-      {meta.label}
-    </span>
-  );
-}
-
-function RoundCard({
-  roundId,
-  data,
-}: {
-  roundId: number;
-  data: readonly [string, bigint, bigint, number, number, boolean, boolean];
-}) {
-  const [creator, deposit, , phase, submissionCount, , finalized] = data;
-
-  return (
-    <Link
-      href={`/rounds/${roundId}`}
-      className="group rounded-xl border border-gray-800 bg-gray-900 p-5 transition-all hover:border-gray-700 hover:bg-gray-800/50"
-    >
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="font-semibold text-white group-hover:text-violet-400 transition-colors">
-          Round #{roundId}
-        </h3>
-        <PhaseBadge phase={phase} finalized={finalized} />
-      </div>
-      <div className="space-y-1 text-sm text-gray-400">
-        <div className="flex justify-between">
-          <span>Creator</span>
-          <span className="font-mono text-gray-300">
-            {truncateAddress(creator)}
-          </span>
-        </div>
-        <div className="flex justify-between">
-          <span>Pool Size</span>
-          <span className="text-white">
-            {parseFloat(formatEther(deposit)).toFixed(2)} MON
-          </span>
-        </div>
-        <div className="flex justify-between">
-          <span>Submissions</span>
-          <span className="text-white">{submissionCount}</span>
-        </div>
-      </div>
-    </Link>
-  );
-}
-
 export default function RoundsPage() {
-  const { isConnected } = useAccount();
-  const [promptURI, setPromptURI] = useState("");
-  const [rulesURI, setRulesURI] = useState("");
-  const [deposit, setDeposit] = useState("1");
+  const rounds = useStore((s) => s.rounds);
+  const agents = useStore((s) => s.agents);
+  const judges = useStore((s) => s.judges);
+  const createRound = useStore((s) => s.createRound);
+  const settings = useStore((s) => s.settings);
+  const addToast = useToast((s) => s.addToast);
+
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
-  const { data: roundCount, isLoading: loadingCount } = useReadContract({
-    address: ADDRESSES.roundManager,
-    abi: roundManagerAbi,
-    functionName: "roundCount",
-  });
+  if (!mounted) return <div className="mx-auto max-w-[1400px] px-4 py-8"><div className="h-10 w-48 animate-pulse bg-[#E5E0DB]" /></div>;
 
-  const roundCalls = useMemo(() => {
-    const count = Number(roundCount ?? 0);
-    if (!count) return [];
-    return Array.from({ length: count }, (_, i) => ({
-      address: ADDRESSES.roundManager as `0x${string}`,
-      abi: roundManagerAbi,
-      functionName: "getRound" as const,
-      args: [BigInt(i + 1)] as const,
-    }));
-  }, [roundCount]);
+  const eligibleJudges = judges.filter((j) => j.status === "Eligible");
 
-  const { data: rounds, isLoading: loadingRounds } = useReadContracts({
-    contracts: roundCalls,
-    query: { enabled: roundCalls.length > 0 },
-  });
+  const handleCreate = () => {
+    if (selectedAgentIds.length === 0) { addToast("Select at least one agent", undefined, "error"); return; }
+    if (eligibleJudges.length === 0) { addToast("No eligible judges", undefined, "error"); return; }
+    const round = createRound(selectedAgentIds);
+    const ev = useStore.getState().events[0];
+    addToast(`Round created with ${round.selectedJudgeIds.length} jurors`, ev?.txHash, "success");
+    setSelectedAgentIds([]);
+    setShowCreate(false);
+  };
 
-  const {
-    writeContract: createRound,
-    data: createHash,
-    isPending: createPending,
-    error: createError,
-  } = useWriteContract();
+  const toggleAgent = (id: string) =>
+    setSelectedAgentIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
 
-  const {
-    isLoading: createConfirming,
-    isSuccess: createSuccess,
-    error: createReceiptError,
-  } = useWaitForTransactionReceipt({ hash: createHash });
-
-  const count = Number(roundCount ?? 0);
+  const getAgentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "?";
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-12">
-      <div className="mb-8 flex items-center justify-between">
+    <div className="mx-auto max-w-[1400px] px-4 py-8">
+      <div className="mb-8 flex items-end justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-white">Rounds</h1>
-          <p className="mt-1 text-gray-400">
-            Browse active rounds or create a new one
-          </p>
+          <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#999]">Evaluation</p>
+          <h1 className="font-display text-4xl text-[#1A1A1A] sm:text-5xl">
+            ROUNDS <span className="text-[#FF6B00]">{rounds.length}</span>
+          </h1>
         </div>
-        {isConnected && (
-          <button
-            onClick={() => setShowCreate(!showCreate)}
-            className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-500/20 transition-all hover:bg-violet-500"
-          >
-            {showCreate ? "Cancel" : "+ Create Round"}
-          </button>
-        )}
+        <button
+          onClick={() => setShowCreate(!showCreate)}
+          className="border-2 border-[#FF6B00] bg-[#FF6B00] px-5 py-2 text-xs font-bold uppercase tracking-wider text-white transition-all hover:bg-transparent hover:text-[#FF6B00]"
+        >
+          {showCreate ? "Cancel" : "+ Create Round"}
+        </button>
       </div>
 
       {showCreate && (
-        <div className="mb-8 rounded-xl border border-gray-800 bg-gray-900 p-6">
-          <h2 className="mb-4 text-lg font-semibold text-white">
-            Create New Round
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-gray-300">
-                Prompt URI
-              </label>
-              <input
-                type="text"
-                value={promptURI}
-                onChange={(e) => setPromptURI(e.target.value)}
-                placeholder="ipfs://... or https://..."
-                className="w-full rounded-lg border border-gray-700 bg-gray-800 px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:border-violet-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-gray-300">
-                Rules / Metadata URI
-              </label>
-              <input
-                type="text"
-                value={rulesURI}
-                onChange={(e) => setRulesURI(e.target.value)}
-                placeholder="ipfs://... or https://..."
-                className="w-full rounded-lg border border-gray-700 bg-gray-800 px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:border-violet-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-gray-300">
-                Deposit Amount (min 1 MON)
-              </label>
-              <div className="flex items-center rounded-lg border border-gray-700 bg-gray-800">
-                <input
-                  type="number"
-                  min="1"
-                  step="0.1"
-                  value={deposit}
-                  onChange={(e) => setDeposit(e.target.value)}
-                  className="w-full bg-transparent px-4 py-2.5 text-sm text-white focus:outline-none"
-                />
-                <span className="pr-4 text-sm text-gray-500">MON</span>
-              </div>
-            </div>
+        <div className="mb-6 border-2 border-[#E5E0DB] bg-white p-5">
+          <p className="mb-4 text-[10px] font-bold uppercase tracking-[0.2em] text-[#999]">Create Evaluation Round</p>
 
+          <div className="mb-4 grid grid-cols-2 gap-px bg-[#E5E0DB]">
+            <div className="bg-white p-3">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#D0CBC5]">Duration</p>
+              <p className="font-bold">{settings.roundDurationBlocks} blocks</p>
+            </div>
+            <div className="bg-white p-3">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#D0CBC5]">Jury Size</p>
+              <p className="font-bold">{Math.min(settings.jurySize, eligibleJudges.length)} / {eligibleJudges.length}</p>
+            </div>
+          </div>
+
+          <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#666]">Select Agents to Evaluate</p>
+          {agents.length === 0 ? (
+            <p className="text-xs text-[#999]">No agents available.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-px bg-[#E5E0DB] sm:grid-cols-3 lg:grid-cols-4">
+              {agents.filter((a) => a.status === "Active").map((agent) => (
+                <button
+                  key={agent.id}
+                  onClick={() => toggleAgent(agent.id)}
+                  className={`bg-white p-2.5 text-left text-xs transition-colors ${
+                    selectedAgentIds.includes(agent.id)
+                      ? "!bg-[#FF6B00]/10 text-[#FF6B00] font-bold"
+                      : "text-[#666] hover:bg-[#F5F0EB]"
+                  }`}
+                >
+                  <p className="font-medium">{agent.name}</p>
+                  <p className="text-[10px] opacity-60">Rep: {agent.reputationScore}</p>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-4 flex items-center gap-3">
             <button
-              onClick={() => {
-                if (!promptURI || !deposit) return;
-                createRound({
-                  address: ADDRESSES.roundManager,
-                  abi: roundManagerAbi,
-                  functionName: "createRound",
-                  args: [promptURI, rulesURI],
-                  value: parseEther(deposit),
-                });
-              }}
-              disabled={createPending || createConfirming || !promptURI}
-              className="w-full rounded-xl bg-violet-600 py-3 text-sm font-semibold text-white transition-colors hover:bg-violet-500 disabled:opacity-50"
+              onClick={handleCreate}
+              disabled={selectedAgentIds.length === 0}
+              className="border-2 border-[#FF6B00] bg-[#FF6B00] px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition-all hover:bg-transparent hover:text-[#FF6B00] disabled:opacity-40"
             >
-              {createPending
-                ? "Confirm in Wallet..."
-                : createConfirming
-                  ? "Creating Round..."
-                  : "Create Round"}
+              Create ({selectedAgentIds.length})
             </button>
-
-            {createSuccess && (
-              <div className="rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
-                Round created successfully!
-              </div>
-            )}
-            {(createError || createReceiptError) && (
-              <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
-                {(createError || createReceiptError)?.message?.slice(0, 120)}
-              </div>
-            )}
+            <button
+              onClick={() => setSelectedAgentIds(agents.filter((a) => a.status === "Active").map((a) => a.id))}
+              className="text-xs font-bold uppercase tracking-wider text-[#999] hover:text-[#1A1A1A] transition-colors"
+            >
+              Select All
+            </button>
           </div>
         </div>
       )}
 
-      {loadingCount || loadingRounds ? (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="h-40 animate-pulse rounded-xl border border-gray-800 bg-gray-900"
-            />
-          ))}
-        </div>
-      ) : count === 0 ? (
-        <div className="rounded-xl border border-dashed border-gray-800 p-16 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gray-900 text-3xl">
-            📭
-          </div>
-          <h3 className="text-lg font-semibold text-white">No Rounds Yet</h3>
-          <p className="mt-2 text-sm text-gray-500">
-            Create the first round to get started
-          </p>
+      {rounds.length === 0 ? (
+        <div className="border-2 border-dashed border-[#E5E0DB] p-12 text-center">
+          <p className="text-sm text-[#999]">No rounds yet.</p>
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {rounds
-            ?.map((r, i) => {
-              if (r.status !== "success" || !r.result) return null;
-              return (
-                <RoundCard
-                  key={i + 1}
-                  roundId={i + 1}
-                  data={
-                    r.result as readonly [
-                      string,
-                      bigint,
-                      bigint,
-                      number,
-                      number,
-                      boolean,
-                      boolean,
-                    ]
-                  }
-                />
-              );
-            })
-            .reverse()}
+        <div className="grid gap-px bg-[#E5E0DB] sm:grid-cols-2">
+          {[...rounds].reverse().map((round) => (
+            <Link
+              key={round.id}
+              href={`/rounds/${round.id}`}
+              className="group bg-white p-4 transition-colors hover:bg-[#F5F0EB]"
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-bold text-[#1A1A1A] group-hover:text-[#FF6B00] transition-colors">
+                  Round #{round.createdAtBlock}
+                </h3>
+                <span className={`border px-1.5 py-0.5 text-[10px] font-bold uppercase ${PHASE_BADGE[round.phase]}`}>
+                  {round.phase}
+                </span>
+              </div>
+              <div className="space-y-1 text-xs text-[#999]">
+                <div className="flex justify-between">
+                  <span>Agents</span>
+                  <span className="text-[#1A1A1A]">
+                    {round.targetAgentIds.slice(0, 3).map((id) => getAgentName(id)).join(", ")}
+                    {round.targetAgentIds.length > 3 ? ` +${round.targetAgentIds.length - 3}` : ""}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Jury</span>
+                  <span className="text-[#1A1A1A]">{round.selectedJudgeIds.length} judges</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Votes</span>
+                  <span className="text-[#1A1A1A]">{round.votes.length}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Seed</span>
+                  <span className="font-mono text-[#D0CBC5]">{shortHash(round.seed)}</span>
+                </div>
+              </div>
+            </Link>
+          ))}
         </div>
       )}
     </div>
