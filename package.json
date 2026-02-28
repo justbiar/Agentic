@@ -1,0 +1,15 @@
+{
+  "name": "agentic-protocol",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm run dev --prefix frontend",
+    "dev:agent": "npm run dev --prefix agent-runtime",
+    "start": "npm run start --prefix frontend",
+    "build": "npm run build --prefix frontend",
+    "typecheck": "npm run typecheck --prefix agent-runtime",
+    "test": "cd contracts && forge test -vv",
+    "anvil": "cd contracts && anvil --block-time 2",
+    "deploy:local": "cd contracts && PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast"
+  }
+}

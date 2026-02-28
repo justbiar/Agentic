@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+agent-runtime/node_modules/
+
+# Build outputs
+frontend/.next/
+frontend/out/
+agent-runtime/dist/
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+
+# Environment
+.env
+.env.local
+agent-runtime/.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Misc
+*.log
